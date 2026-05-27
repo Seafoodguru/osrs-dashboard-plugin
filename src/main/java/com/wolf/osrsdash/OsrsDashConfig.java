@@ -55,4 +55,16 @@ public interface OsrsDashConfig extends Config
     {
         return true;
     }
+
+    @ConfigItem(
+        keyName = "minLootValue",
+        name = "Min loot value (gp)",
+        description = "Only send a loot event when a single item in the drop is worth at least this many coins. "
+            + "Keeps noise down — bones and herbs won't trigger dry-streak records. Default 50,000.",
+        position = 5
+    )
+    default int minLootValue()
+    {
+        return 50_000;
+    }
 }

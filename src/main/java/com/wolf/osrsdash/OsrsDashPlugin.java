@@ -1,18 +1,24 @@
 package com.wolf.osrsdash;
 
 import com.google.inject.Provides;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.Map;
 import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.ItemComposition;
+import net.runelite.api.ItemStack;
 import net.runelite.api.Skill;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.NpcLootReceived;
+import net.runelite.api.events.QuestCompleted;
 import net.runelite.api.events.StatChanged;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.game.ItemManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.task.Schedule;
@@ -21,9 +27,11 @@ import okhttp3.OkHttpClient;
 /*
  * OSRS Dashboard companion plugin.
  *
- * Captures three things and POSTs them to the dashboard backend:
+ * Captures five event types and POSTs them to the dashboard backend:
  *   - xp:      per-skill XP, on StatChanged (deltas + a login snapshot)
  *   - kill:    boss kill counts, parsed from game chat
+ *   - loot:    notable drops (≥ minLootValue gp), on NpcLootReceived
+ *   - quest:   quest completions, on QuestCompleted
  *   - session: login / logout boundaries
  *
  * The plugin sends only raw facts. All interpretation (XP/hr, dry
@@ -45,6 +53,9 @@ public class OsrsDashPlugin extends Plugin
 
     @Inject
     private OkHttpClient okHttpClient;
+
+    @Inject
+    private ItemManager itemManager;
 
     private DashSender sender;
 
@@ -176,6 +187,86 @@ public class OsrsDashPlugin extends Plugin
             // The chat KC is authoritative — send it as-is so the
             // backend stores the true count, not an inferred one.
             sender.enqueue(DashEvent.kill(kc.boss, kc.kc));
+        }
+    }
+
+    // ---- loot drops ---------------------------------------------------
+
+    // Fires when an NPC's loot appears on the ground after a kill.
+    // We scan the items, find the most valuable one, and record a loot
+    // event if it clears the user-configured threshold. This avoids
+    // spamming the backend with bones and herbs while still capturing
+    // notable drops for dry-streak tracking.
+    @Subscribe
+    public void onNpcLootReceived(NpcLootReceived event)
+    {
+        if (!config.enabled())
+        {
+            return;
+        }
+
+        String npcName = event.getNpc().getName();
+        if (npcName == null || npcName.isEmpty())
+        {
+            return;
+        }
+
+        Collection<ItemStack> items = event.getItems();
+        String bestItem = null;
+        long bestValue = 0;
+        int bestQty = 1;
+
+        for (ItemStack stack : items)
+        {
+            int id = stack.getId();
+            int qty = stack.getQuantity();
+
+            // Unnote noted items — getItemPrice() needs the base item ID.
+            ItemComposition comp = itemManager.getItemComposition(id);
+            if (comp.getNote() != -1)
+            {
+                // getNote() != -1 means this is the noted form; the linked
+                // item is the tradeable base item.
+                id = comp.getLinkedNoteId();
+                comp = itemManager.getItemComposition(id);
+            }
+
+            long unitPrice = itemManager.getItemPrice(id);
+            long stackValue = unitPrice * qty;
+
+            if (stackValue > bestValue)
+            {
+                bestValue = stackValue;
+                bestItem = comp.getName();
+                bestQty = qty;
+            }
+        }
+
+        // Only send if the best item clears the configured threshold.
+        if (bestItem != null && bestValue >= config.minLootValue())
+        {
+            sender.enqueue(DashEvent.loot(npcName, bestItem, bestValue, bestQty));
+            log.debug("osrs-dash loot: {} dropped {} x{} ({}gp) from {}",
+                client.getLocalPlayer().getName(), bestItem, bestQty, bestValue, npcName);
+        }
+    }
+
+    // ---- quest completions --------------------------------------------
+
+    // Fires when the "Quest Complete!" screen appears. We send a quest
+    // event with the quest name so the backend can build a completion log.
+    @Subscribe
+    public void onQuestCompleted(QuestCompleted event)
+    {
+        if (!config.enabled())
+        {
+            return;
+        }
+        String questName = event.getQuestName();
+        if (questName != null && !questName.isEmpty())
+        {
+            sender.enqueue(DashEvent.quest(questName));
+            log.debug("osrs-dash quest completed: {}", questName);
         }
     }
 

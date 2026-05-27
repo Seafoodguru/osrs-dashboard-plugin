@@ -49,4 +49,41 @@ public class DashEvent
         e.payload.put("action", action); // "start" | "end"
         return e;
     }
+
+    /**
+     * A notable loot drop from an NPC. Sent when a single item in the
+     * drop clears the configured minimum-value threshold.
+     *
+     * @param npcName  name of the NPC (e.g. "Vorkath")
+     * @param item     display name of the most valuable item
+     * @param value    total stack value in coins (0 = unknown)
+     * @param qty      quantity of that item
+     */
+    public static DashEvent loot(String npcName, String item, long value, int qty)
+    {
+        DashEvent e = new DashEvent("loot");
+        e.payload.put("boss", npcName);
+        e.payload.put("item", item);
+        if (value > 0)
+        {
+            e.payload.put("value", value);
+        }
+        if (qty > 1)
+        {
+            e.payload.put("qty", qty);
+        }
+        return e;
+    }
+
+    /**
+     * A quest completion. Sent once when the "Quest Complete!" screen fires.
+     *
+     * @param questName  name of the completed quest
+     */
+    public static DashEvent quest(String questName)
+    {
+        DashEvent e = new DashEvent("quest");
+        e.payload.put("quest", questName);
+        return e;
+    }
 }

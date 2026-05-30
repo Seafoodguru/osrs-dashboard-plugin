@@ -1,5 +1,6 @@
 package com.wolf.osrsdash;
 
+import com.google.gson.Gson;
 import com.google.inject.Provides;
 import java.util.Collection;
 import java.util.EnumMap;
@@ -63,6 +64,9 @@ public class OsrsDashPlugin extends Plugin
     @Inject
     private ItemManager itemManager;
 
+    @Inject
+    private Gson gson;
+
     private DashSender sender;
 
     // Last XP seen per skill — lets us skip no-op StatChanged events
@@ -85,7 +89,7 @@ public class OsrsDashPlugin extends Plugin
     @Override
     protected void startUp()
     {
-        sender = new DashSender(okHttpClient);
+        sender = new DashSender(okHttpClient, gson);
         applyConfig();
         log.debug("OSRS Dashboard plugin started");
     }

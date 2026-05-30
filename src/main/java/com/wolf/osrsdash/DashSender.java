@@ -34,15 +34,18 @@ public class DashSender
     private static final int MAX_BATCH = 200;    // events per POST
 
     private final OkHttpClient http;
-    private final Gson gson = new Gson();
+    private final Gson gson;
     private final ConcurrentLinkedQueue<DashEvent> queue = new ConcurrentLinkedQueue<>();
 
     private volatile String baseUrl = "";
     private volatile String token = "";
 
-    public DashSender(OkHttpClient http)
+    // Gson is injected from the client — the Plugin Hub forbids creating
+    // fresh Gson instances (always reuse the client's shared one).
+    public DashSender(OkHttpClient http, Gson gson)
     {
         this.http = http;
+        this.gson = gson;
     }
 
     public void configure(String baseUrl, String token)

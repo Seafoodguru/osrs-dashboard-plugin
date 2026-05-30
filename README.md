@@ -1,8 +1,8 @@
 # OSRS Dashboard — RuneLite Plugin
 
 Companion plugin for the dashboard backend. It captures XP, boss kill
-counts, and session boundaries from your game client and POSTs them to
-your Beelink.
+counts, notable loot, quest completions, and session boundaries from
+your game client and POSTs them to a backend **you configure**.
 
 ## What it sends
 
@@ -10,7 +10,16 @@ your Beelink.
 |-----------|--------------------------------------|-----------------------------------|
 | `xp`      | `StatChanged` + a full login snapshot | skill_snapshots + skills          |
 | `kill`    | "Your X kill count is: N" chat line   | bosses.kc + kill_events           |
+| `loot`    | `NpcLootReceived` ≥ min loot value    | boss_drops (true dry-streak data) |
+| `quest`   | `QuestCompleted` ("Quest Complete!")  | quests (completion log)           |
 | `session` | login / logout (`GameStateChanged`)   | sessions open/close               |
+
+**Privacy / transparency.** This plugin only talks to the backend URL
+*you* enter in its settings, and it sends **nothing** until you provide
+both that URL and your personal ingest token. The master "Send data"
+switch turns it off entirely. The backend derives your account from the
+token, so the plugin never sends an account name — it can't post as
+anyone else.
 
 The plugin sends only **raw facts**. XP/hr, dry streaks, projections,
 and competition gains are all computed in the backend — the plugin
@@ -69,27 +78,53 @@ environment** (the client jars aren't reachable there).
   backend's `validateEvent` and payload handlers exactly; `skill.getName()`
   exists on `net.runelite.api.Skill` and returns proper-case names that
   match the backend's WOM poller.
-- **To check when you build**: that `@Schedule` import path and the
-  RuneLite event class signatures match your installed client version.
-  If anything mismatches it'll be an obvious compile error in IntelliJ
-  — the API is stable, but versions do drift.
+- **To check when you build**: that the `@Schedule` import path and the
+  RuneLite event class signatures (`StatChanged`, `ChatMessage`,
+  `GameStateChanged`, `NpcLootReceived`, `QuestCompleted`) plus the
+  `ItemManager` price/composition calls match your installed client
+  version. If anything mismatches it'll be an obvious compile error in
+  IntelliJ — the API is stable, but versions do drift. A clean
+  `./gradlew build` against `latest.release` is also what the Plugin Hub
+  CI runs, so build locally before submitting.
 
 ## Project layout
 
 ```
+LICENSE                          BSD 2-Clause (required by the Plugin Hub)
 build.gradle                     Gradle build (compileOnly RuneLite client)
-runelite-plugin.properties       Plugin Hub metadata (if you ever publish)
+runelite-plugin.properties       Plugin Hub metadata (displayName, version, build)
 src/main/java/com/wolf/osrsdash/
   OsrsDashPlugin.java            main plugin — event subscribers + flush
-  OsrsDashConfig.java            settings panel (backend URL, token)
-  DashEvent.java                 one ingest event (xp/kill/session)
+  OsrsDashConfig.java            settings panel (backend URL, token, min loot)
+  DashEvent.java                 one ingest event (xp/kill/loot/quest/session)
   DashSender.java                batching HTTP sender + offline queue
   KillCountParser.java           boss KC from chat (unit-tested)
 src/test/java/com/wolf/osrsdash/
   OsrsDashPluginTest.java        dev launcher (side-loads into RuneLite)
 ```
 
-## Next (plugin v1.1)
+## Changelog
 
-- Loot events (`NpcLootReceived`) → `boss_drops`, for true dry-streak.
-- Quest completion → the reserved `quest` event type.
+- **v1.1** — Loot events (`NpcLootReceived` → `boss_drops`, for true
+  drop-based dry streaks) and quest completions (`QuestCompleted` →
+  `quest`). Added `Min loot value (gp)` config to keep loot noise down.
+- **v1.0** — XP, boss kill counts, and session boundaries.
+
+## Distributing to groupmates
+
+> **Note for the curious:** RuneLite has *no* "install from a GitHub
+> URL" feature, and its `sideloaded-plugins` folder only loads when the
+> client runs in **developer mode** — which the normal Jagex Launcher
+> can't enable. So the only one-click install for mates on Jagex
+> accounts is the official **RuneLite Plugin Hub**.
+
+To list this on the Plugin Hub the plugin needs to live in its **own
+public GitHub repo** (this folder is already structured as a standalone
+Gradle project for exactly that). The repo must contain a BSD 2-Clause
+`LICENSE` (included), a `runelite-plugin.properties` with `version` and
+`build=standard` (done), and an optional `icon.png` (≤ 48×72). Then a PR
+to [runelite/plugin-hub](https://github.com/runelite/plugin-hub) adds a
+`plugins/osrs-dashboard` manifest pointing at the repo + commit hash.
+Review takes days to weeks; reviewers scrutinize anything that phones
+home, which is why the backend URL is user-configurable and nothing is
+sent until you enter your own token.

@@ -3,22 +3,27 @@ package com.wolf.osrsdash;
 import com.google.inject.Provides;
 import java.util.Collection;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
 import net.runelite.api.ItemComposition;
-import net.runelite.api.ItemStack;
+import net.runelite.api.Quest;
+import net.runelite.api.QuestState;
 import net.runelite.api.Skill;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
-import net.runelite.api.events.NpcLootReceived;
-import net.runelite.api.events.QuestCompleted;
+import net.runelite.api.events.GameTick;
 import net.runelite.api.events.StatChanged;
+import net.runelite.api.events.VarbitChanged;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
+import net.runelite.client.events.NpcLootReceived;
 import net.runelite.client.game.ItemManager;
+import net.runelite.client.game.ItemStack;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.task.Schedule;
@@ -31,7 +36,8 @@ import okhttp3.OkHttpClient;
  *   - xp:      per-skill XP, on StatChanged (deltas + a login snapshot)
  *   - kill:    boss kill counts, parsed from game chat
  *   - loot:    notable drops (≥ minLootValue gp), on NpcLootReceived
- *   - quest:   quest completions, on QuestCompleted
+ *   - quest:   quest completions, detected by watching Quest state
+ *              transition to FINISHED (RuneLite has no completion event)
  *   - session: login / logout boundaries
  *
  * The plugin sends only raw facts. All interpretation (XP/hr, dry
@@ -66,6 +72,16 @@ public class OsrsDashPlugin extends Plugin
     // Guards the once-per-login full snapshot.
     private boolean snapshotSent = false;
 
+    // Quest tracking. RuneLite has no quest-completion event, so we watch
+    // for a quest's state transitioning to FINISHED. On login we record
+    // the already-finished set silently (the baseline) so we only ever
+    // send quests completed during this session. A VarbitChanged marks a
+    // rescan pending; the next GameTick does the (cheap) scan on the
+    // client thread.
+    private final Set<Quest> finishedQuests = new HashSet<>();
+    private boolean questBaselineDone = false;
+    private boolean questCheckPending = false;
+
     @Override
     protected void startUp()
     {
@@ -83,6 +99,9 @@ public class OsrsDashPlugin extends Plugin
         }
         lastXp.clear();
         snapshotSent = false;
+        finishedQuests.clear();
+        questBaselineDone = false;
+        questCheckPending = false;
         log.debug("OSRS Dashboard plugin stopped");
     }
 
@@ -118,6 +137,11 @@ public class OsrsDashPlugin extends Plugin
                 sender.enqueue(DashEvent.session("start"));
                 sendFullSnapshot();
                 snapshotSent = true;
+                // Re-establish the quest baseline for this login. Quest
+                // varbits load shortly after LOGGED_IN, so defer the scan
+                // to the next GameTick rather than reading them now.
+                questBaselineDone = false;
+                questCheckPending = true;
             }
         }
         else if (state == GameState.LOGIN_SCREEN || state == GameState.HOPPING)
@@ -127,6 +151,8 @@ public class OsrsDashPlugin extends Plugin
                 sender.enqueue(DashEvent.session("end"));
                 sender.flush(); // push the session end promptly
                 snapshotSent = false;
+                questBaselineDone = false;
+                questCheckPending = false;
             }
         }
     }
@@ -253,20 +279,59 @@ public class OsrsDashPlugin extends Plugin
 
     // ---- quest completions --------------------------------------------
 
-    // Fires when the "Quest Complete!" screen appears. We send a quest
-    // event with the quest name so the backend can build a completion log.
+    // RuneLite exposes no quest-completion event, so we detect it by
+    // watching quest state. A VarbitChanged fires whenever a varbit/varp
+    // moves (quest progress is stored in these), so we use it only as a
+    // cheap "something changed, rescan soon" signal — the actual scan
+    // happens on the next GameTick, both on the client thread.
     @Subscribe
-    public void onQuestCompleted(QuestCompleted event)
+    public void onVarbitChanged(VarbitChanged event)
     {
-        if (!config.enabled())
+        if (config.enabled())
+        {
+            questCheckPending = true;
+        }
+    }
+
+    @Subscribe
+    public void onGameTick(GameTick event)
+    {
+        if (!config.enabled() || !questCheckPending)
         {
             return;
         }
-        String questName = event.getQuestName();
-        if (questName != null && !questName.isEmpty())
+        questCheckPending = false;
+        checkQuests();
+    }
+
+    // Scan every quest's state. On the first scan after login we just
+    // record which quests are already FINISHED (the baseline) and send
+    // nothing — that avoids replaying a player's whole quest log on every
+    // login. After the baseline, any quest newly FINISHED is a real
+    // in-session completion and gets sent.
+    private void checkQuests()
+    {
+        if (!questBaselineDone)
         {
-            sender.enqueue(DashEvent.quest(questName));
-            log.debug("osrs-dash quest completed: {}", questName);
+            for (Quest quest : Quest.values())
+            {
+                if (quest.getState(client) == QuestState.FINISHED)
+                {
+                    finishedQuests.add(quest);
+                }
+            }
+            questBaselineDone = true;
+            return;
+        }
+
+        for (Quest quest : Quest.values())
+        {
+            if (quest.getState(client) == QuestState.FINISHED && finishedQuests.add(quest))
+            {
+                // add() returned true → this quest wasn't finished before.
+                sender.enqueue(DashEvent.quest(quest.getName()));
+                log.debug("osrs-dash quest completed: {}", quest.getName());
+            }
         }
     }
 

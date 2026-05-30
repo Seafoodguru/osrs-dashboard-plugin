@@ -66,26 +66,20 @@ Build a standalone jar instead: `./gradlew shadowJar`.
   derives your account from the token, so the plugin never sends an
   account field — it can't post as anyone else.
 
-## Verified vs. to-check
+## Build status
 
-This plugin was developed against the current RuneLite API docs but
-**could not be compiled against the RuneLite client in the authoring
-environment** (the client jars aren't reachable there).
-
-- **Verified** (compiled + unit-tested standalone): `KillCountParser`
-  — 10/10 cases including comma numbers, raids, and non-KC lines.
+- **Compiles green** via `./gradlew shadowJar` against RuneLite client
+  `1.12.26.3` (resolved from `latest.release`). This is the same build
+  the Plugin Hub CI runs, so rebuild locally after any change before
+  submitting.
 - **Verified by cross-check**: the JSON event shape matches the
   backend's `validateEvent` and payload handlers exactly; `skill.getName()`
-  exists on `net.runelite.api.Skill` and returns proper-case names that
-  match the backend's WOM poller.
-- **To check when you build**: that the `@Schedule` import path and the
-  RuneLite event class signatures (`StatChanged`, `ChatMessage`,
-  `GameStateChanged`, `NpcLootReceived`, `QuestCompleted`) plus the
-  `ItemManager` price/composition calls match your installed client
-  version. If anything mismatches it'll be an obvious compile error in
-  IntelliJ — the API is stable, but versions do drift. A clean
-  `./gradlew build` against `latest.release` is also what the Plugin Hub
-  CI runs, so build locally before submitting.
+  returns proper-case names that match the backend's WOM poller.
+- **API note (learned the hard way):** several classes aren't where you'd
+  guess. `ItemStack` is `net.runelite.client.game`, `NpcLootReceived` is
+  `net.runelite.client.events`, and there is **no** quest-completion
+  event — quest completions are detected by watching `Quest.getState()`
+  transition to `QuestState.FINISHED` (see `OsrsDashPlugin.checkQuests`).
 
 ## Project layout
 
